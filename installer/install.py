@@ -260,8 +260,13 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
 
     # 6. Workspace Path & Default Portal Password
     banner("Step 6/6 — Workspace Location & Portal Credentials")
+    print(
+        "  Note: The agent ID is the internal identifier used for openclaw.json, the workspace folder\n"
+        "  (~/.openclaw/workspace-<id>), and the OS keyring service. Keep the default unless running multiple instances."
+    )
     agent_id = prompt_text("OpenClaw agent ID", default="pakkun_robo_apply")
     agent_id = re.sub(r"[^a-zA-Z0-9_-]", "_", agent_id).lower() or "pakkun_robo_apply"
+    print("  Note: The display name is the friendly name shown in OpenClaw Control UI, Webchat, and agent messages.")
     display_name = prompt_text("Agent display name", default="Pakkun_robo_apply")
     default_ws = str(Path(openclaw_home).resolve() / f"workspace-{agent_id}")
     workspace = prompt_text("Workspace directory", default=default_ws)
