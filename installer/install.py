@@ -185,7 +185,15 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     telegram_chat_id = ""
     telegram_bot_token = None
     if channel_type == "telegram":
-        print("\n  To create a bot: message @BotFather on Telegram -> /newbot -> copy the HTTP API token.")
+        print(
+            "\n  Telegram Bot Setup (Owner-Only Mode):\n"
+            "    1. Open Telegram and message @BotFather -> send /newbot\n"
+            "    2. Choose a display name and a username ending in 'bot' (e.g. my_pakkun_bot)\n"
+            "    3. Copy the HTTP API token @BotFather gives you and paste it below\n"
+            "    4. (Recommended) In @BotFather, send /setjoingroups -> Disable so the bot cannot be added to group chats\n"
+            "    5. Next, we will lock this bot to YOUR numeric Telegram Chat ID (dmPolicy=\"allowlist\")\n"
+            "       so it only accepts instructions from you (the owner/creator) and ignores everyone else.\n"
+        )
         telegram_bot_token = getpass.getpass("Telegram Bot Token (input hidden, leave blank to configure later): ").strip() or None
         if telegram_bot_token and not dry_run:
             try:
@@ -202,7 +210,18 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
             except Exception as exc:
                 print(f"  WARNING: could not verify token right now ({exc}).")
         if not telegram_chat_id:
-            telegram_chat_id = prompt_text("Your numeric Telegram Chat ID (from @userinfobot)", default="", required=False)
+            telegram_chat_id = prompt_text(
+                "Your numeric Telegram Chat ID (message @userinfobot on Telegram to get it; required to lock bot to you)",
+                default="",
+                required=False,
+            )
+        if telegram_chat_id:
+            print(f"  OK: Bot will be locked to owner Chat ID {telegram_chat_id} only (dmPolicy=\"allowlist\").")
+        else:
+            print(
+                "  WARNING: No Chat ID set yet — add your numeric Chat ID to "
+                "channels.telegram.accounts.<id>.allowFrom in openclaw.json before starting the gateway."
+            )
 
     # 5. Model, Embeddings & Personal Policies
     banner("Step 5/6 — Models, Embeddings & Policy Guardrails")
