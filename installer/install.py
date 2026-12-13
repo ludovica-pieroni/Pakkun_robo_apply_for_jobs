@@ -49,6 +49,26 @@ def prompt_source_bib():
     return source_bib
 
 
+def prompt_source_papers_dir():
+    """Prompt for an optional folder containing paper PDFs when Academic track is enabled."""
+    papers_dir = prompt_text(
+        "Path to folder containing paper PDFs (named by DOI with '/' -> '_' or BibTeX key; leave blank to add to papers/ later)",
+        default="",
+        required=False,
+    )
+    if len(papers_dir) >= 2 and papers_dir[0] == papers_dir[-1] and papers_dir[0] in ('"', "'"):
+        papers_dir = papers_dir[1:-1].strip()
+    if not papers_dir:
+        return ""
+    resolved = Path(papers_dir).expanduser().resolve()
+    if not resolved.is_dir():
+        print(f"  WARNING: '{papers_dir}' is not a directory; you can copy paper PDFs into papers/ later.")
+        return ""
+    pdf_count = sum(1 for p in resolved.glob("*.pdf") if p.is_file())
+    print(f"  Found papers folder: {resolved} ({pdf_count} PDF(s))")
+    return str(resolved)
+
+
 def banner(title):
     print("\n" + "=" * 68)
     print(f"  {title}")
@@ -158,6 +178,7 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     banner("Step 3/6 — Document Engine & Optional Career Modules")
     academic = prompt_yes_no("Enable Academic track (BibTeX publications, unlimited CV, research & teaching statements)?", default=False)
     source_bib = prompt_source_bib() if academic else ""
+    source_papers_dir = prompt_source_papers_dir() if academic else ""
     civil_service = prompt_yes_no("Enable UK Civil Service name-blind track (.gov.uk & Success Profiles)?", default=False)
     github_projects = prompt_yes_no("Enable GitHub Software Projects index?", default=False)
     github_username = ""
@@ -348,6 +369,7 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         "primary_email": primary_email,
         "source_cv": source_cv or None,
         "source_bib": source_bib or None,
+        "source_papers_dir": source_papers_dir or None,
         "telegram_bot_token": telegram_bot_token,
         "portal_password": portal_password or None,
         "llm_cfg": llm_cfg,
@@ -368,6 +390,7 @@ def load_noninteractive_spec(config_path, openclaw_home):
         "primary_email": raw["primary_email"],
         "source_cv": raw.get("source_cv"),
         "source_bib": raw.get("source_bib"),
+        "source_papers_dir": raw.get("source_papers_dir"),
         "telegram_bot_token": raw.get("telegram_bot_token"),
         "portal_password": raw.get("portal_password"),
         "llm_cfg": raw.get("llm_cfg") or {},
@@ -462,12 +485,15 @@ def main():
         spec["primary_email"],
         source_cv=spec["source_cv"],
         source_bib=spec["source_bib"],
+        source_papers_dir=spec["source_papers_dir"],
         dry_run=args.dry_run,
     )
     print(f"  Workspace: {workspace} (AGENTS.md = {scaffold_info['agents_chars']} chars)")
     if scaffold_info.get("copied_bib"):
         idx_note = "and indexed into papers/INDEX.md" if scaffold_info.get("bib_indexed") else "(run `python3 papers/build_index.py` to index)"
         print(f"  Publications: {workspace / scaffold_info['copied_bib']} (copied {idx_note})")
+    if scaffold_info.get("copied_papers"):
+        print(f"  Paper PDFs:   {scaffold_info['copied_papers']} PDF(s) copied to {workspace / 'papers'}")
 
     # Store default portal login password if provided
     if spec["portal_password"] and not args.dry_run:

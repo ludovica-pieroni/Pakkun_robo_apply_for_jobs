@@ -200,10 +200,28 @@ class TestInstallerSandbox(unittest.TestCase):
             with mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "missing.bib")):
                 self.assertEqual(installer_mod.prompt_source_bib(), "")
 
+            papers_dir = Path(tmp) / "my_papers"
+            papers_dir.mkdir()
+            # Minimal valid PDF so pdftotext succeeds if installed
+            (papers_dir / "10.1000_example2025.pdf").write_bytes(
+                b"%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+                b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+                b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>endobj\n"
+                b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n"
+                b"0000000058 00000 n \n0000000115 00000 n \n"
+                b"trailer<< /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n"
+            )
+
+            with mock.patch.object(installer_mod, "prompt_text", return_value=f'"{papers_dir}"'):
+                self.assertEqual(installer_mod.prompt_source_papers_dir(), str(papers_dir.resolve()))
+            with mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "no_such_dir")):
+                self.assertEqual(installer_mod.prompt_source_papers_dir(), "")
+
             oc_home = Path(tmp) / "openclaw_home"
             oc_home.mkdir()
             spec = make_spec(engine="latex", channel="webchat", academic=True)
             spec["source_bib"] = str(bib_file)
+            spec["source_papers_dir"] = str(papers_dir)
             spec_path = Path(tmp) / "spec.json"
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
 
@@ -221,11 +239,13 @@ class TestInstallerSandbox(unittest.TestCase):
             ws = oc_home / "workspace-pakkun_robo_apply"
             own_bib = (ws / "CV_latex" / "own-bib.bib").read_text(encoding="utf-8")
             self.assertIn("example2025", own_bib)
+            self.assertTrue((ws / "papers" / "10.1000_example2025.pdf").is_file())
             index_md = (ws / "papers" / "INDEX.md").read_text(encoding="utf-8")
             self.assertIn("example2025", index_md)
             self.assertIn("Synthetic Benchmark Study", index_md)
             self.assertIn("Publications:", res.stdout)
             self.assertIn("and indexed into papers/INDEX.md", res.stdout)
+            self.assertIn("Paper PDFs:   1 PDF(s) copied", res.stdout)
             self.assertIn("OK: Academic BibTeX & papers/INDEX.md present.", res.stdout)
 
 
