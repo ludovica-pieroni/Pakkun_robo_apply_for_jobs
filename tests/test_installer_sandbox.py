@@ -195,10 +195,12 @@ class TestInstallerSandbox(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with mock.patch.object(installer_mod, "prompt_text", return_value=f'"{bib_file}"'):
-                self.assertEqual(installer_mod.prompt_source_bib(), str(bib_file))
-            with mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "missing.bib")):
-                self.assertEqual(installer_mod.prompt_source_bib(), "")
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=f'"{bib_file}"'):
+                self.assertEqual(installer_mod.prompt_source_bib("linux"), str(bib_file))
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "missing.bib")):
+                self.assertEqual(installer_mod.prompt_source_bib("macos"), "")
 
             papers_dir = Path(tmp) / "my_papers"
             papers_dir.mkdir()
@@ -212,10 +214,17 @@ class TestInstallerSandbox(unittest.TestCase):
                 b"trailer<< /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n"
             )
 
-            with mock.patch.object(installer_mod, "prompt_text", return_value=f'"{papers_dir}"'):
-                self.assertEqual(installer_mod.prompt_source_papers_dir(), str(papers_dir.resolve()))
-            with mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "no_such_dir")):
-                self.assertEqual(installer_mod.prompt_source_papers_dir(), "")
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=True), \
+                 mock.patch.object(installer_mod, "prompt_yes_no", return_value=True), \
+                 mock.patch.object(installer_mod, "pick_path_dialog", return_value=str(papers_dir)):
+                self.assertEqual(installer_mod.prompt_source_papers_dir("linux"), str(papers_dir.resolve()))
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=f'"{papers_dir}"') as mocked_prompt:
+                self.assertEqual(installer_mod.prompt_source_papers_dir("wsl2"), str(papers_dir.resolve()))
+                self.assertIn("/mnt/c/Users/<username>/Documents/papers", mocked_prompt.call_args[0][0])
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "no_such_dir")):
+                self.assertEqual(installer_mod.prompt_source_papers_dir("linux"), "")
 
             oc_home = Path(tmp) / "openclaw_home"
             oc_home.mkdir()

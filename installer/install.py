@@ -14,9 +14,11 @@ Usage:
 
 import argparse
 import getpass
+import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,15 +34,146 @@ from renderer import scaffold_workspace
 from telegram_setup import verify_bot_token, wait_for_chat_id
 
 
-def prompt_source_bib():
+def os_path_example(os_name, sample):
+    """Return an OS-appropriate example path for a file or folder name."""
+    examples = {
+        "macos": f"~/Documents/{sample} or /Users/<username>/Documents/{sample}",
+        "wsl2": f"/mnt/c/Users/<username>/Documents/{sample} or ~/{sample}",
+        "linux": f"~/Documents/{sample} or /home/<username>/Documents/{sample}",
+    }
+    return examples.get(os_name, f"~/Documents/{sample}")
+
+
+def has_gui_file_picker(os_name):
+    """Return True if a native or desktop file/folder picker dialog is likely available."""
+    if os_name == "macos":
+        return bool(shutil.which("osascript"))
+    if os_name == "wsl2":
+        return bool(shutil.which("powershell.exe"))
+    if os_name == "linux":
+        has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        has_tool = bool(
+            shutil.which("zenity")
+            or shutil.which("kdialog")
+            or importlib.util.find_spec("tkinter") is not None
+        )
+        return has_display and has_tool
+    return False
+
+
+def pick_path_dialog(os_name, title, select_dir=False, file_exts=None):
+    """Open an OS-native file or folder picker; return the chosen path or None."""
+    exts = file_exts or []
+    try:
+        if os_name == "macos" and shutil.which("osascript"):
+            if select_dir:
+                script = f'POSIX path of (choose folder with prompt "{title}")'
+            else:
+                type_list = ", ".join(f'"{e}"' for e in exts)
+                of_type = f" of type {{{type_list}}}" if type_list else ""
+                script = f'POSIX path of (choose file with prompt "{title}"{of_type})'
+            res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+            return res.stdout.strip() or None if res.returncode == 0 else None
+
+        if os_name == "wsl2" and shutil.which("powershell.exe"):
+            if select_dir:
+                ps_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                    f"$dlg.Description = '{title}'; "
+                    "if ($dlg.ShowDialog() -eq 'OK') { Write-Output $dlg.SelectedPath }"
+                )
+            else:
+                patterns = ";".join(f"*.{e}" for e in exts) if exts else "*.*"
+                flt = f"Matching files ({patterns})|{patterns}|All files (*.*)|*.*"
+                ps_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+                    f"$dlg.Title = '{title}'; "
+                    f"$dlg.Filter = '{flt}'; "
+                    "if ($dlg.ShowDialog() -eq 'OK') { Write-Output $dlg.FileName }"
+                )
+            res = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", ps_script],
+                capture_output=True, text=True, timeout=120,
+            )
+            win_path = res.stdout.strip()
+            if res.returncode != 0 or not win_path:
+                return None
+            if shutil.which("wslpath"):
+                conv = subprocess.run(["wslpath", "-u", win_path], capture_output=True, text=True, timeout=10)
+                if conv.returncode == 0 and conv.stdout.strip():
+                    return conv.stdout.strip()
+            return win_path
+
+        if os_name == "linux" and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            if shutil.which("zenity"):
+                cmd = ["zenity", "--file-selection", f"--title={title}"]
+                if select_dir:
+                    cmd.append("--directory")
+                elif exts:
+                    patterns = " ".join(f"*.{e}" for e in exts)
+                    cmd.append(f"--file-filter=Matching files ({patterns}) | {patterns}")
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                return res.stdout.strip() or None if res.returncode == 0 else None
+            if shutil.which("kdialog"):
+                if select_dir:
+                    cmd = ["kdialog", "--getexistingdirectory", str(Path.home())]
+                else:
+                    patterns = " ".join(f"*.{e}" for e in exts) if exts else "*"
+                    cmd = ["kdialog", "--getopenfilename", str(Path.home()), f"{patterns}|Matching files"]
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+                return res.stdout.strip() or None if res.returncode == 0 else None
+            if importlib.util.find_spec("tkinter") is not None:
+                import tkinter as tk
+                from tkinter import filedialog
+
+                root = tk.Tk()
+                root.withdraw()
+                try:
+                    if select_dir:
+                        selected = filedialog.askdirectory(title=title)
+                    else:
+                        patterns = " ".join(f"*.{e}" for e in exts) if exts else "*.*"
+                        selected = filedialog.askopenfilename(
+                            title=title,
+                            filetypes=[("Matching files", patterns), ("All files", "*.*")],
+                        )
+                finally:
+                    root.destroy()
+                return selected or None
+    except Exception:
+        return None
+    return None
+
+
+def _strip_quotes(raw_path):
+    if len(raw_path) >= 2 and raw_path[0] == raw_path[-1] and raw_path[0] in ('"', "'"):
+        return raw_path[1:-1].strip()
+    return raw_path
+
+
+def prompt_source_bib(os_name="linux"):
     """Prompt for an existing BibTeX publications file when Academic track is enabled."""
-    source_bib = prompt_text(
-        "Path to existing BibTeX publications file (.bib) (e.g. ~/Documents/publications.bib; leave blank to add entries to CV_latex/own-bib.bib later)",
-        default="",
-        required=False,
-    )
-    if len(source_bib) >= 2 and source_bib[0] == source_bib[-1] and source_bib[0] in ('"', "'"):
-        source_bib = source_bib[1:-1].strip()
+    source_bib = ""
+    if has_gui_file_picker(os_name):
+        if prompt_yes_no("Open a file-picker window to select your BibTeX publications file (.bib)?", default=True):
+            picked = pick_path_dialog(os_name, "Select your BibTeX publications file (.bib)", select_dir=False, file_exts=["bib"])
+            if picked:
+                print(f"  Selected BibTeX file: {picked}")
+                source_bib = picked
+            else:
+                print("  No file selected; you can type the path below or leave blank to populate CV_latex/own-bib.bib later.")
+
+    if not source_bib:
+        example = os_path_example(os_name, "publications.bib")
+        source_bib = prompt_text(
+            f"Path to existing BibTeX publications file (.bib) (e.g. {example}; leave blank to add entries to CV_latex/own-bib.bib later)",
+            default="",
+            required=False,
+        )
+
+    source_bib = _strip_quotes(source_bib)
     if source_bib and not Path(source_bib).expanduser().is_file():
         print(f"  WARNING: '{source_bib}' not found; you can populate CV_latex/own-bib.bib later.")
         return ""
@@ -49,15 +182,27 @@ def prompt_source_bib():
     return source_bib
 
 
-def prompt_source_papers_dir():
+def prompt_source_papers_dir(os_name="linux"):
     """Prompt for an optional folder containing paper PDFs when Academic track is enabled."""
-    papers_dir = prompt_text(
-        "Path to folder containing paper PDFs (named by DOI with '/' -> '_' or BibTeX key; leave blank to add to papers/ later)",
-        default="",
-        required=False,
-    )
-    if len(papers_dir) >= 2 and papers_dir[0] == papers_dir[-1] and papers_dir[0] in ('"', "'"):
-        papers_dir = papers_dir[1:-1].strip()
+    papers_dir = ""
+    if has_gui_file_picker(os_name):
+        if prompt_yes_no("Open a folder-picker window to select your folder of paper PDFs?", default=True):
+            picked = pick_path_dialog(os_name, "Select folder containing your paper PDFs", select_dir=True)
+            if picked:
+                print(f"  Selected papers folder: {picked}")
+                papers_dir = picked
+            else:
+                print("  No folder selected; you can type the path below or leave blank to add to papers/ later.")
+
+    if not papers_dir:
+        example = os_path_example(os_name, "papers")
+        papers_dir = prompt_text(
+            f"Path to folder containing paper PDFs (e.g. {example}; PDFs named by DOI with '/' -> '_' or BibTeX key; leave blank to add to papers/ later)",
+            default="",
+            required=False,
+        )
+
+    papers_dir = _strip_quotes(papers_dir)
     if not papers_dir:
         return ""
     resolved = Path(papers_dir).expanduser().resolve()
@@ -177,8 +322,8 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     # 3. Document Engine & Optional Career Modules
     banner("Step 3/6 — Document Engine & Optional Career Modules")
     academic = prompt_yes_no("Enable Academic track (BibTeX publications, unlimited CV, research & teaching statements)?", default=False)
-    source_bib = prompt_source_bib() if academic else ""
-    source_papers_dir = prompt_source_papers_dir() if academic else ""
+    source_bib = prompt_source_bib(env["os"]) if academic else ""
+    source_papers_dir = prompt_source_papers_dir(env["os"]) if academic else ""
     civil_service = prompt_yes_no("Enable UK Civil Service name-blind track (.gov.uk & Success Profiles)?", default=False)
     github_projects = prompt_yes_no("Enable GitHub Software Projects index?", default=False)
     github_username = ""
