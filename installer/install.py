@@ -262,6 +262,10 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         "checkboxes automatically and list them in Approval 2; if no, it asks you each time."
     )
     consent_pool = prompt_yes_no("Allow opting into talent-pool / future-opportunity matching automatically?", default=False)
+    print(
+        "\n  Note: If yes, Pakkun will automatically acknowledge employer notices stating that AI/automated "
+        "tools are used alongside human review and list them in Approval 2; if no, it asks you each time."
+    )
     consent_ai_notice = prompt_yes_no("Allow acknowledging standard AI-assisted screening notices automatically?", default=False)
     ai_decl = "ask"
     if prompt_yes_no("Auto-confirm routine AI-use/authenticity compliance checkboxes? (Default: No, ask me)", default=False):
