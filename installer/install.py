@@ -251,7 +251,16 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         salary_target = prompt_text("Target salary string (e.g. £75,000)")
 
     auto_demographics = prompt_yes_no("Allow auto-filling stored demographic answers without asking each time?", default=False)
+    print(
+        "\n  Note: If yes, Pakkun will tick routine privacy-policy, data-processing, and portal account-terms "
+        "checkboxes without asking (still stopping for legal waivers, arbitration, non-competes, or payments) "
+        "and list them in Approval 2."
+    )
     consent_privacy = prompt_yes_no("Allow accepting routine privacy notices & portal account terms automatically?", default=False)
+    print(
+        "\n  Note: If yes, Pakkun will opt in to 'keep my CV on file / match me to future openings' "
+        "checkboxes automatically and list them in Approval 2; if no, it asks you each time."
+    )
     consent_pool = prompt_yes_no("Allow opting into talent-pool / future-opportunity matching automatically?", default=False)
     consent_ai_notice = prompt_yes_no("Allow acknowledging standard AI-assisted screening notices automatically?", default=False)
     ai_decl = "ask"
