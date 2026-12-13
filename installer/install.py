@@ -122,7 +122,9 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     file_prefix = prompt_text("Short file-name prefix for PDFs (e.g. JD)", default=prefix_default)
     file_prefix = re.sub(r"[^A-Za-z0-9]", "", file_prefix).upper()[:8] or "JH"
     while True:
-        primary_email = prompt_text("Primary application email (will be locked forever in form_answers.lock.json)")
+        primary_email = prompt_text(
+            "Primary application email (used in every application, shared with employers, and receives confirmation emails; locked forever in form_answers.lock.json)"
+        )
         if re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", primary_email):
             break
         print("  Please enter a valid email address.")
