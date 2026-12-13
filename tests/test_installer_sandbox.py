@@ -215,6 +215,37 @@ class TestInstallerSandbox(unittest.TestCase):
                  mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "missing.pdf")):
                 self.assertEqual(installer_mod.prompt_source_cv("macos"), "")
 
+    def test_source_cv_copy_confirmation_and_smoke_check(self):
+        with tempfile.TemporaryDirectory(prefix="jh_cv_copy_") as tmp:
+            oc_home = Path(tmp) / "openclaw_home"
+            oc_home.mkdir()
+            src_cv = Path(tmp) / "sample_cv.pdf"
+            src_cv.write_bytes(b"%PDF-1.4\n% synthetic test file\n")
+
+            spec = make_spec(engine="html", channel="webchat")
+            spec["source_cv"] = str(src_cv)
+            spec_path = Path(tmp) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+            res = subprocess.run(
+                [
+                    sys.executable, str(INSTALLER),
+                    "--openclaw-home", str(oc_home),
+                    "--non-interactive", "--skip-bootstrap",
+                    "--config", str(spec_path),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
+
+            ws = oc_home / "workspace-pakkun_robo_apply"
+            copied = ws / "documents" / "source_material" / "sample_cv.pdf"
+            self.assertTrue(copied.is_file())
+            cfg = json.loads((ws / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["onboarding"]["source_cv_path"], "documents/source_material/sample_cv.pdf")
+            self.assertIn("Source CV:", res.stdout)
+            self.assertIn("OK: Source CV verified at documents/source_material/sample_cv.pdf.", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

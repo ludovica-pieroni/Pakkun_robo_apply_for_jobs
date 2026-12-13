@@ -157,6 +157,8 @@ def prompt_source_cv(os_name):
     if source_cv and not Path(source_cv).expanduser().is_file():
         print(f"  WARNING: '{source_cv}' not found; you can drop your CV in chat during onboarding instead.")
         return ""
+    if source_cv:
+        print(f"  Found CV: {Path(source_cv).expanduser().resolve()}")
     return source_cv
 
 
@@ -494,7 +496,16 @@ def run_smoke_checks(workspace, cfg, env, dry_run=False):
     agents_chars = len((ws / "AGENTS.md").read_text(encoding="utf-8"))
     print(f"  OK: AGENTS.md size = {agents_chars} chars (limit 20,000).")
 
-    # 3. Smoke-test CV PDF build in a temporary folder if compiler is available
+    # 3. Verify optional source CV copy if configured
+    source_cv_rel = cfg.get("onboarding", {}).get("source_cv_path")
+    if source_cv_rel:
+        if (ws / source_cv_rel).is_file():
+            print(f"  OK: Source CV verified at {source_cv_rel}.")
+        else:
+            print(f"  ERROR: Expected source CV missing at {source_cv_rel}.")
+            ok = False
+
+    # 4. Smoke-test CV PDF build in a temporary folder if compiler is available
     engine = cfg["documents"]["engine"]
     can_build = (engine == "html" and bool(env["chromium"])) or (
         engine == "latex" and bool(env["latexmk"] and env["xelatex"])
@@ -554,6 +565,8 @@ def main():
         workspace, cfg, spec["primary_email"], source_cv=spec["source_cv"], dry_run=args.dry_run
     )
     print(f"  Workspace: {workspace} (AGENTS.md = {scaffold_info['agents_chars']} chars)")
+    if scaffold_info.get("copied_cv"):
+        print(f"  Source CV: {workspace / scaffold_info['copied_cv']} (copied for Stage-2 onboarding)")
 
     # Store default portal login password if provided
     if spec["portal_password"] and not args.dry_run:

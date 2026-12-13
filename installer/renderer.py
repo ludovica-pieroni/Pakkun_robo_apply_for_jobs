@@ -348,12 +348,14 @@ def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, dry_run=Fa
     init_form_answers(workspace, cfg, primary_email)
 
     # Optional source CV copy for Stage-2 onboarding
+    copied_cv = None
     if source_cv:
         src_path = Path(source_cv).expanduser().resolve()
         if src_path.is_file():
             dst_cv = workspace / "documents" / "source_material" / src_path.name
             shutil.copy2(src_path, dst_cv)
-            cfg["onboarding"]["source_cv_path"] = str(dst_cv.relative_to(workspace))
+            copied_cv = str(dst_cv.relative_to(workspace))
+            cfg["onboarding"]["source_cv_path"] = copied_cv
             (workspace / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    return {"agents_chars": len(agents_preview)}
+    return {"agents_chars": len(agents_preview), "copied_cv": copied_cv}
