@@ -32,6 +32,23 @@ from renderer import scaffold_workspace
 from telegram_setup import verify_bot_token, wait_for_chat_id
 
 
+def prompt_source_bib():
+    """Prompt for an existing BibTeX publications file when Academic track is enabled."""
+    source_bib = prompt_text(
+        "Path to existing BibTeX publications file (.bib) (e.g. ~/Documents/publications.bib; leave blank to add entries to CV_latex/own-bib.bib later)",
+        default="",
+        required=False,
+    )
+    if len(source_bib) >= 2 and source_bib[0] == source_bib[-1] and source_bib[0] in ('"', "'"):
+        source_bib = source_bib[1:-1].strip()
+    if source_bib and not Path(source_bib).expanduser().is_file():
+        print(f"  WARNING: '{source_bib}' not found; you can populate CV_latex/own-bib.bib later.")
+        return ""
+    if source_bib:
+        print(f"  Found BibTeX file: {Path(source_bib).expanduser().resolve()}")
+    return source_bib
+
+
 def banner(title):
     print("\n" + "=" * 68)
     print(f"  {title}")
@@ -140,6 +157,7 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     # 3. Document Engine & Optional Career Modules
     banner("Step 3/6 — Document Engine & Optional Career Modules")
     academic = prompt_yes_no("Enable Academic track (BibTeX publications, unlimited CV, research & teaching statements)?", default=False)
+    source_bib = prompt_source_bib() if academic else ""
     civil_service = prompt_yes_no("Enable UK Civil Service name-blind track (.gov.uk & Success Profiles)?", default=False)
     github_projects = prompt_yes_no("Enable GitHub Software Projects index?", default=False)
     github_username = ""
@@ -329,6 +347,7 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         "cfg": cfg,
         "primary_email": primary_email,
         "source_cv": source_cv or None,
+        "source_bib": source_bib or None,
         "telegram_bot_token": telegram_bot_token,
         "portal_password": portal_password or None,
         "llm_cfg": llm_cfg,
@@ -348,6 +367,7 @@ def load_noninteractive_spec(config_path, openclaw_home):
         "cfg": cfg,
         "primary_email": raw["primary_email"],
         "source_cv": raw.get("source_cv"),
+        "source_bib": raw.get("source_bib"),
         "telegram_bot_token": raw.get("telegram_bot_token"),
         "portal_password": raw.get("portal_password"),
         "llm_cfg": raw.get("llm_cfg") or {},
@@ -372,6 +392,13 @@ def run_smoke_checks(workspace, cfg, env, dry_run=False):
     # 2. Verify AGENTS.md character count
     agents_chars = len((ws / "AGENTS.md").read_text(encoding="utf-8"))
     print(f"  OK: AGENTS.md size = {agents_chars} chars (limit 20,000).")
+
+    if cfg.get("features", {}).get("academic"):
+        if (ws / "CV_latex" / "own-bib.bib").is_file() and (ws / "papers" / "INDEX.md").is_file():
+            print("  OK: Academic BibTeX & papers/INDEX.md present.")
+        else:
+            print("  ERROR: Academic BibTeX or papers/INDEX.md missing.")
+            ok = False
 
     # 3. Smoke-test CV PDF build in a temporary folder if compiler is available
     engine = cfg["documents"]["engine"]
@@ -430,9 +457,17 @@ def main():
 
     banner("Installing Pakkun_robo_apply Workspace")
     scaffold_info = scaffold_workspace(
-        workspace, cfg, spec["primary_email"], source_cv=spec["source_cv"], dry_run=args.dry_run
+        workspace,
+        cfg,
+        spec["primary_email"],
+        source_cv=spec["source_cv"],
+        source_bib=spec["source_bib"],
+        dry_run=args.dry_run,
     )
     print(f"  Workspace: {workspace} (AGENTS.md = {scaffold_info['agents_chars']} chars)")
+    if scaffold_info.get("copied_bib"):
+        idx_note = "and indexed into papers/INDEX.md" if scaffold_info.get("bib_indexed") else "(run `python3 papers/build_index.py` to index)"
+        print(f"  Publications: {workspace / scaffold_info['copied_bib']} (copied {idx_note})")
 
     # Store default portal login password if provided
     if spec["portal_password"] and not args.dry_run:

@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INSTALLER = REPO_ROOT / "installer" / "install.py"
@@ -176,6 +177,56 @@ class TestInstallerSandbox(unittest.TestCase):
             self.assertIn("papers/INDEX.md", jh["memory"]["search"]["extraPaths"])
             self.assertIn("projects/INDEX.md", jh["memory"]["search"]["extraPaths"])
             self.assertIn("github", jh["skills"])
+
+    def test_prompt_source_bib_and_academic_index_build(self):
+        sys.path.insert(0, str(REPO_ROOT / "installer"))
+        import install as installer_mod
+
+        with tempfile.TemporaryDirectory(prefix="jh_bib_") as tmp:
+            bib_file = Path(tmp) / "pubs.bib"
+            bib_file.write_text(
+                "@article{example2025,\n"
+                "  title = {Synthetic Benchmark Study},\n"
+                "  author = {Alex Rivera},\n"
+                "  journal = {Journal of Examples},\n"
+                "  year = {2025},\n"
+                "  doi = {10.1000/example2025}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(installer_mod, "prompt_text", return_value=f'"{bib_file}"'):
+                self.assertEqual(installer_mod.prompt_source_bib(), str(bib_file))
+            with mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "missing.bib")):
+                self.assertEqual(installer_mod.prompt_source_bib(), "")
+
+            oc_home = Path(tmp) / "openclaw_home"
+            oc_home.mkdir()
+            spec = make_spec(engine="latex", channel="webchat", academic=True)
+            spec["source_bib"] = str(bib_file)
+            spec_path = Path(tmp) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+            res = subprocess.run(
+                [
+                    sys.executable, str(INSTALLER),
+                    "--openclaw-home", str(oc_home),
+                    "--non-interactive", "--skip-bootstrap",
+                    "--config", str(spec_path),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
+
+            ws = oc_home / "workspace-pakkun_robo_apply"
+            own_bib = (ws / "CV_latex" / "own-bib.bib").read_text(encoding="utf-8")
+            self.assertIn("example2025", own_bib)
+            index_md = (ws / "papers" / "INDEX.md").read_text(encoding="utf-8")
+            self.assertIn("example2025", index_md)
+            self.assertIn("Synthetic Benchmark Study", index_md)
+            self.assertIn("Publications:", res.stdout)
+            self.assertIn("and indexed into papers/INDEX.md", res.stdout)
+            self.assertIn("OK: Academic BibTeX & papers/INDEX.md present.", res.stdout)
 
 
 if __name__ == "__main__":
