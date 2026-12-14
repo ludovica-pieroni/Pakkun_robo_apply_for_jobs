@@ -274,6 +274,10 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     elif salary_mode == "fixed_target":
         salary_target = prompt_text("Target salary string (e.g. £75,000)")
 
+    print(
+        "\n  Note: If you enable auto-filling demographics, your demographic answers will be "
+        "collected later during Stage-2 onboarding in chat (and stored under demographics.* in form_answers.json)."
+    )
     auto_demographics = prompt_yes_no("Allow auto-filling stored demographic answers without asking each time?", default=False)
     consent_privacy = prompt_yes_no("Allow accepting routine privacy notices & portal account terms automatically?", default=False)
     consent_pool = prompt_yes_no("Allow opting into talent-pool / future-opportunity matching automatically?", default=False)
