@@ -258,6 +258,83 @@ def prompt_source_papers_dir(os_name="linux"):
     return str(resolved)
 
 
+def provider_from_model(model_id):
+    """Extract the provider prefix from a '<provider>/<model>' ID."""
+    if not model_id or "/" not in str(model_id):
+        return ""
+    return str(model_id).split("/", 1)[0].strip().lower()
+
+
+def configured_providers(llm_cfg, embeddings_cfg):
+    """Return ordered unique providers referenced by llm_cfg and embeddings_cfg."""
+    seen = []
+    candidates = []
+    if llm_cfg:
+        if llm_cfg.get("primary"):
+            candidates.append(provider_from_model(llm_cfg["primary"]))
+        for fb in llm_cfg.get("fallbacks") or []:
+            candidates.append(provider_from_model(fb))
+    if embeddings_cfg and embeddings_cfg.get("provider"):
+        candidates.append(str(embeddings_cfg["provider"]).strip().lower())
+    for prov in candidates:
+        if prov and prov not in seen:
+            seen.append(prov)
+    return seen
+
+
+def ensure_model_auth(openclaw_bin, agent_id, llm_cfg, embeddings_cfg, os_name, dry_run=False):
+    """Offer interactive OpenClaw provider authentication (OAuth or API key) across OSes."""
+    if dry_run or not openclaw_bin:
+        return
+    providers = configured_providers(llm_cfg, embeddings_cfg)
+    if not providers:
+        return
+
+    banner("Model & Embeddings Authentication")
+    print(
+        f"  OS detected: {os_name}. Browser OAuth works on macOS, Linux, and WSL2\n"
+        "  (on headless/SSH terminals, copy-paste the printed login URL into any browser)."
+    )
+    for prov in providers:
+        if prov in ("openai", "openai-codex"):
+            choice = prompt_choice(
+                f"Authenticate '{prov}' in OpenClaw now?",
+                [
+                    ("oauth_codex", "ChatGPT Plus/Pro OAuth login (openclaw models auth login --provider openai-codex)"),
+                    ("api_key", "API key / interactive model setup (openclaw configure --section model)"),
+                    ("skip", "Skip for now (configure later)"),
+                ],
+                default_index=0,
+            )
+            if choice == "oauth_codex":
+                subprocess.run([openclaw_bin, "models", "auth", "login", "--provider", "openai-codex", "--agent", agent_id], check=False)
+            elif choice == "api_key":
+                subprocess.run([openclaw_bin, "configure", "--section", "model"], check=False)
+        else:
+            choice = prompt_choice(
+                f"Authenticate '{prov}' in OpenClaw now?",
+                [
+                    ("api_key", "API key / interactive model setup (openclaw configure --section model)"),
+                    ("oauth", f"Browser / OAuth login (openclaw models auth login --provider {prov})"),
+                    ("skip", "Skip for now (configure later)"),
+                ],
+                default_index=0,
+            )
+            if choice == "oauth":
+                subprocess.run([openclaw_bin, "models", "auth", "login", "--provider", prov, "--agent", agent_id], check=False)
+            elif choice == "api_key":
+                subprocess.run([openclaw_bin, "configure", "--section", "model"], check=False)
+
+    status_res = subprocess.run(
+        [openclaw_bin, "models", "status", "--agent", agent_id, "--check"],
+        capture_output=True, text=True, check=False,
+    )
+    if status_res.returncode == 0:
+        print("  OK: OpenClaw model authentication verified.")
+    else:
+        print("  NOTE: Model auth check reported missing/expiring credentials; run `openclaw models status` to inspect.")
+
+
 def banner(title):
     print("\n" + "=" * 68)
     print(f"  {title}")
@@ -767,6 +844,16 @@ def main():
     print(f"  Config:    {patch_info['config_path']}")
     if patch_info["backup_path"]:
         print(f"  Backup:    {patch_info['backup_path']}")
+
+    if not args.non_interactive and not args.skip_bootstrap and env["openclaw"]:
+        ensure_model_auth(
+            env["openclaw"],
+            cfg["agent"]["id"],
+            spec["llm_cfg"],
+            spec["embeddings_cfg"],
+            env["os"],
+            dry_run=args.dry_run,
+        )
 
     banner("Running Post-Install Checks")
     run_smoke_checks(workspace, cfg, env, dry_run=args.dry_run)
