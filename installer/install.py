@@ -300,14 +300,14 @@ def ensure_model_auth(openclaw_bin, agent_id, llm_cfg, embeddings_cfg, os_name, 
             choice = prompt_choice(
                 f"Authenticate '{prov}' in OpenClaw now?",
                 [
-                    ("oauth_codex", "ChatGPT Plus/Pro OAuth login (openclaw models auth login --provider openai-codex)"),
+                    ("oauth_openai", "ChatGPT Plus/Pro OAuth login (openclaw models auth login --provider openai)"),
                     ("api_key", "API key / interactive model setup (openclaw configure --section model)"),
                     ("skip", "Skip for now (configure later)"),
                 ],
                 default_index=0,
             )
-            if choice == "oauth_codex":
-                subprocess.run([openclaw_bin, "models", "auth", "login", "--provider", "openai-codex", "--agent", agent_id], check=False)
+            if choice == "oauth_openai":
+                subprocess.run([openclaw_bin, "models", "auth", "login", "--provider", "openai", "--agent", agent_id], check=False)
             elif choice == "api_key":
                 subprocess.run([openclaw_bin, "configure", "--section", "model"], check=False)
         else:

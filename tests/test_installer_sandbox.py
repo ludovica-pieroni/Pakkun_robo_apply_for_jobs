@@ -368,7 +368,7 @@ class TestInstallerSandbox(unittest.TestCase):
             calls.append(cmd)
             return mock.Mock(returncode=0)
 
-        with mock.patch.object(installer_mod, "prompt_choice", side_effect=["oauth_codex", "api_key"]), \
+        with mock.patch.object(installer_mod, "prompt_choice", side_effect=["oauth_openai", "api_key"]), \
              mock.patch.object(installer_mod.subprocess, "run", side_effect=fake_run):
             installer_mod.ensure_model_auth(
                 "/usr/local/bin/openclaw",
@@ -380,7 +380,7 @@ class TestInstallerSandbox(unittest.TestCase):
 
         self.assertEqual(
             calls[0],
-            ["/usr/local/bin/openclaw", "models", "auth", "login", "--provider", "openai-codex", "--agent", "pakkun_robo_apply"],
+            ["/usr/local/bin/openclaw", "models", "auth", "login", "--provider", "openai", "--agent", "pakkun_robo_apply"],
         )
         self.assertEqual(calls[1], ["/usr/local/bin/openclaw", "configure", "--section", "model"])
         self.assertEqual(
