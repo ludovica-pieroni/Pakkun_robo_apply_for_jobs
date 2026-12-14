@@ -655,9 +655,13 @@ def main():
     banner("Installation Complete!")
     ch = cfg["channel"]["type"]
     where = "your new Telegram bot" if ch == "telegram" else "OpenClaw Control UI / Webchat"
-    print(f"  1. Restart or start the OpenClaw gateway (`openclaw gateway restart`).")
-    print(f"  2. Open {where} and send: \"Start onboarding\"")
-    print("  3. Upload your existing CV (.docx, .pdf, or .tex) when prompted; Job Hunter will")
+    print("  1. If you haven't set an LLM/embeddings API key in OpenClaw yet, run:")
+    print("       openclaw configure --section model")
+    print("  2. Start (or restart) the OpenClaw gateway:")
+    print("       openclaw gateway install && openclaw gateway start   # first-time setup")
+    print("       openclaw gateway restart                             # if already installed")
+    print(f"  3. Open {where} and send: \"Start onboarding\"")
+    print("  4. Upload your existing CV (.docx, .pdf, or .tex) if not supplied above; Job Hunter will")
     print("     build your career profile, verify a sample PDF, and get ready for job links!")
 
 
