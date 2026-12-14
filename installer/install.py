@@ -279,9 +279,26 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         "collected later during Stage-2 onboarding in chat (and stored under demographics.* in form_answers.json)."
     )
     auto_demographics = prompt_yes_no("Allow auto-filling stored demographic answers without asking each time?", default=False)
+    print(
+        "\n  Note: If yes, Pakkun will tick routine privacy-policy, data-processing, and portal account-terms "
+        "checkboxes without asking (still stopping for legal waivers, arbitration, non-competes, or payments) "
+        "and list them in Approval 2."
+    )
     consent_privacy = prompt_yes_no("Allow accepting routine privacy notices & portal account terms automatically?", default=False)
+    print(
+        "\n  Note: If yes, Pakkun will opt in to 'keep my CV on file / match me to future openings' "
+        "checkboxes automatically and list them in Approval 2; if no, it asks you each time."
+    )
     consent_pool = prompt_yes_no("Allow opting into talent-pool / future-opportunity matching automatically?", default=False)
+    print(
+        "\n  Note: If yes, Pakkun will automatically acknowledge employer notices stating that AI/automated "
+        "tools are used alongside human review and list them in Approval 2; if no, it asks you each time."
+    )
     consent_ai_notice = prompt_yes_no("Allow acknowledging standard AI-assisted screening notices automatically?", default=False)
+    print(
+        "\n  Note: If yes, Pakkun will automatically confirm authenticity/AI-use compliance checkboxes "
+        "(without disclosing AI assistance) and list them in Approval 2; if no, it stops and asks you each time."
+    )
     ai_decl = "ask"
     if prompt_yes_no("Auto-confirm routine AI-use/authenticity compliance checkboxes? (Default: No, ask me)", default=False):
         ai_decl = "confirm_without_disclosing"
