@@ -169,6 +169,7 @@ class TestInstallerSandbox(unittest.TestCase):
             self.assertTrue((ws / "procedures" / "civil_service.md").is_file())
             onboarding_text = (ws / "procedures" / "onboarding.md").read_text(encoding="utf-8")
             self.assertIn("procedures/civil_service/identifiers.txt", onboarding_text)
+            self.assertIn("python3 papers/build_index.py --fetch", onboarding_text)
             self.assertNotIn("{{", onboarding_text)
 
             agents_text = (ws / "AGENTS.md").read_text(encoding="utf-8")
@@ -348,6 +349,36 @@ class TestInstallerSandbox(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
             self.assertFalse((oc_home / "workspace-pakkun_robo_apply").exists())
+
+    def test_academic_fetch_missing_pdfs_and_report(self):
+        sys.path.insert(0, str(REPO_ROOT / "template" / "modules" / "academic" / "papers"))
+        import build_index as bi
+
+        with tempfile.TemporaryDirectory(prefix="jh_fetch_") as tmp:
+            papers_dir = Path(tmp) / "papers"
+            papers_dir.mkdir()
+            entries = [
+                {"ID": "open2025", "title": "Open Paper", "doi": "10.1000/open2025"},
+                {"ID": "paywalled2025", "title": "Paywalled Paper", "doi": "10.1000/paywalled2025"},
+            ]
+
+            def fake_urls(entry, unpaywall_email=""):
+                return ["https://example.org/open.pdf"] if entry["ID"] == "open2025" else []
+
+            def fake_dl(url, dest, timeout=20):
+                dest.write_bytes(b"%PDF-1.4\n")
+                return True
+
+            with mock.patch.object(bi, "PAPERS_DIR", papers_dir), \
+                 mock.patch.object(bi, "_candidate_pdf_urls", side_effect=fake_urls), \
+                 mock.patch.object(bi, "_download_pdf", side_effect=fake_dl):
+                downloaded, missing = bi.fetch_missing_pdfs(entries)
+
+            self.assertEqual(downloaded, ["10.1000_open2025.pdf"])
+            self.assertTrue((papers_dir / "10.1000_open2025.pdf").is_file())
+            self.assertEqual(len(missing), 1)
+            self.assertEqual(missing[0][0], "paywalled2025")
+            self.assertEqual(missing[0][3], "10.1000_paywalled2025.pdf")
 
 
 if __name__ == "__main__":

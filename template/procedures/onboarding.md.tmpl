@@ -49,6 +49,10 @@ Present a concise summary of what you extracted and ask {{CANDIDATE_FIRST_NAME}}
 - **Batch 3 (Starter STAR Examples):**
   - Ask for 3–5 concrete career achievements (Situation, Task, Action, Result) covering leadership, problem-solving, stakeholder management, and core technical delivery.
   - Save each immediately via `python3 star_examples.py add --title ... --situation ... --task ... --action ... --result ... --competencies ... --source "{{CANDIDATE_FIRST_NAME}} during onboarding"`.
+- **Academic Track Publications (if `features.academic` is `true` / `CV_latex/own-bib.bib` exists):**
+  - If `CV_latex/own-bib.bib` has no BibTeX entries yet, ask {{CANDIDATE_FIRST_NAME}} to send/upload their `.bib` file and save it to `CV_latex/own-bib.bib`.
+  - Run `python3 papers/build_index.py --fetch` to download any open-access / arXiv PDFs automatically into `papers/`.
+  - For any remaining **paywalled or missing** papers printed by `build_index.py`, ask {{CANDIDATE_FIRST_NAME}} in chat/Telegram to upload those PDFs, save each one to the exact `papers/<name>.pdf` path printed, and re-run `python3 papers/build_index.py` so their text and abstracts are extracted into `papers/INDEX.md` before `openclaw memory index`.
 
 ## Step 4: Compile verification CV & complete onboarding
 
