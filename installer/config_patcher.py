@@ -73,7 +73,6 @@ def build_agent_entry(cfg, openclaw_home, llm_cfg=None, embeddings_cfg=None):
         "tools": {
             "alsoAllow": ["browser"],
             "deny": list(ISOLATED_DENY_TOOLS),
-            "agentToAgent": {"send": []},
         },
         "memory": {
             "search": {
@@ -129,6 +128,9 @@ def patch_openclaw_json(
     entries = agents.setdefault("entries", {})
     entries[aid] = build_agent_entry(cfg, oc_home, llm_cfg=llm_cfg, embeddings_cfg=embeddings_cfg)
 
+    # Ensure gateway.mode has a default so `openclaw gateway start` is not blocked on fresh installs.
+    data.setdefault("gateway", {}).setdefault("mode", "local")
+
     # Wire Telegram bot account + routing binding when Telegram is enabled.
     if cfg["channel"].get("type") == "telegram":
         acct_id = cfg["channel"].get("telegram_account_id") or f"{aid}_bot"
@@ -138,6 +140,11 @@ def patch_openclaw_json(
         account_obj["dmPolicy"] = "allowlist"
         if chat_id:
             account_obj["allowFrom"] = [chat_id]
+            account_obj["groupAllowFrom"] = [chat_id]
+            owner_entry = f"telegram:{chat_id}"
+            owners = data.setdefault("commands", {}).setdefault("ownerAllowFrom", [])
+            if owner_entry not in owners:
+                owners.append(owner_entry)
         if telegram_bot_token:
             account_obj["botToken"] = telegram_bot_token
         tg_accounts[acct_id] = account_obj

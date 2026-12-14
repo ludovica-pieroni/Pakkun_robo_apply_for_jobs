@@ -253,11 +253,12 @@ def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, source_bib
     if dry_run:
         print(f"  [dry-run] would scaffold workspace at {workspace} (AGENTS.md = {len(agents_preview)} chars)")
         return {
-        "agents_chars": len(agents_preview),
-        "copied_bib": copied_bib,
-        "copied_papers": copied_papers,
-        "bib_indexed": bib_indexed,
-    }
+            "agents_chars": len(agents_preview),
+            "copied_cv": None,
+            "copied_bib": None,
+            "copied_papers": 0,
+            "bib_indexed": False,
+        }
 
     for rel in ("applications", "documents/source_material", "memory", "profile/star", "procedures"):
         (workspace / rel).mkdir(parents=True, exist_ok=True)
@@ -380,16 +381,19 @@ def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, source_bib
     init_form_answers(workspace, cfg, primary_email)
 
     # Optional source CV copy for Stage-2 onboarding
+    copied_cv = None
     if source_cv:
         src_path = Path(source_cv).expanduser().resolve()
         if src_path.is_file():
             dst_cv = workspace / "documents" / "source_material" / src_path.name
             shutil.copy2(src_path, dst_cv)
-            cfg["onboarding"]["source_cv_path"] = str(dst_cv.relative_to(workspace))
+            copied_cv = str(dst_cv.relative_to(workspace))
+            cfg["onboarding"]["source_cv_path"] = copied_cv
             (workspace / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     return {
         "agents_chars": len(agents_preview),
+        "copied_cv": copied_cv,
         "copied_bib": copied_bib,
         "copied_papers": copied_papers,
         "bib_indexed": bib_indexed,
