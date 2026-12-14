@@ -14,9 +14,11 @@ Usage:
 
 import argparse
 import getpass
+import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,134 @@ from openclaw_bootstrap import bootstrap_openclaw, bootstrap_poppler, run_opencl
 from os_detect import install_hint, probe_environment
 from renderer import scaffold_workspace
 from telegram_setup import verify_bot_token, wait_for_chat_id
+
+
+def cv_path_example(os_name):
+    """Return an OS-appropriate example path for the CV prompt."""
+    examples = {
+        "macos": "~/Documents/CV.pdf or /Users/<username>/Documents/CV.pdf",
+        "wsl2": "/mnt/c/Users/<username>/Documents/CV.pdf or ~/CV.pdf",
+        "linux": "~/Documents/CV.pdf or /home/<username>/Documents/CV.pdf",
+    }
+    return examples.get(os_name, "~/Documents/CV.pdf")
+
+
+def has_gui_file_picker(os_name):
+    """Return True if a native or desktop file-picker dialog is likely available."""
+    if os_name == "macos":
+        return bool(shutil.which("osascript"))
+    if os_name == "wsl2":
+        return bool(shutil.which("powershell.exe"))
+    if os_name == "linux":
+        has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        has_tool = bool(
+            shutil.which("zenity")
+            or shutil.which("kdialog")
+            or importlib.util.find_spec("tkinter") is not None
+        )
+        return has_display and has_tool
+    return False
+
+
+def pick_cv_file_dialog(os_name):
+    """Open an OS-native file picker for a CV file; return the path or None."""
+    try:
+        if os_name == "macos" and shutil.which("osascript"):
+            script = (
+                'POSIX path of (choose file with prompt '
+                '"Select your existing CV (.docx, .pdf, or .tex)" '
+                'of type {"docx", "pdf", "tex"})'
+            )
+            res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
+            return res.stdout.strip() or None if res.returncode == 0 else None
+
+        if os_name == "wsl2" and shutil.which("powershell.exe"):
+            ps_script = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+                "$dlg.Title = 'Select your existing CV'; "
+                "$dlg.Filter = 'CV files (*.docx;*.pdf;*.tex)|*.docx;*.pdf;*.tex|All files (*.*)|*.*'; "
+                "if ($dlg.ShowDialog() -eq 'OK') { Write-Output $dlg.FileName }"
+            )
+            res = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", ps_script],
+                capture_output=True, text=True, timeout=120,
+            )
+            win_path = res.stdout.strip()
+            if res.returncode != 0 or not win_path:
+                return None
+            if shutil.which("wslpath"):
+                conv = subprocess.run(["wslpath", "-u", win_path], capture_output=True, text=True, timeout=10)
+                if conv.returncode == 0 and conv.stdout.strip():
+                    return conv.stdout.strip()
+            return win_path
+
+        if os_name == "linux" and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            if shutil.which("zenity"):
+                res = subprocess.run(
+                    [
+                        "zenity", "--file-selection",
+                        "--title=Select your existing CV",
+                        "--file-filter=CV files (*.docx *.pdf *.tex) | *.docx *.pdf *.tex",
+                    ],
+                    capture_output=True, text=True, timeout=120,
+                )
+                return res.stdout.strip() or None if res.returncode == 0 else None
+            if shutil.which("kdialog"):
+                res = subprocess.run(
+                    ["kdialog", "--getopenfilename", str(Path.home()), "*.docx *.pdf *.tex|CV files"],
+                    capture_output=True, text=True, timeout=120,
+                )
+                return res.stdout.strip() or None if res.returncode == 0 else None
+            if importlib.util.find_spec("tkinter") is not None:
+                import tkinter as tk
+                from tkinter import filedialog
+
+                root = tk.Tk()
+                root.withdraw()
+                try:
+                    selected = filedialog.askopenfilename(
+                        title="Select your existing CV",
+                        filetypes=[("CV files", "*.docx *.pdf *.tex"), ("All files", "*.*")],
+                    )
+                finally:
+                    root.destroy()
+                return selected or None
+    except Exception:
+        return None
+    return None
+
+
+def prompt_source_cv(os_name):
+    """Prompt for an existing CV via optional GUI file picker or OS-specific path input."""
+    source_cv = ""
+    if has_gui_file_picker(os_name):
+        if prompt_yes_no("Open a file-picker window to select your existing CV (.docx, .pdf, or .tex)?", default=True):
+            picked = pick_cv_file_dialog(os_name)
+            if picked:
+                print(f"  Selected CV: {picked}")
+                source_cv = picked
+            else:
+                print("  No file selected; you can type the path below or leave blank to upload in chat later.")
+
+    if not source_cv:
+        example = cv_path_example(os_name)
+        source_cv = prompt_text(
+            f"Path to existing CV (.docx, .pdf, or .tex) for Stage-2 onboarding (e.g. {example}; leave blank to upload in chat later)",
+            default="",
+            required=False,
+        )
+
+    # Strip matching surrounding quotes in case the user dragged & dropped a file into the terminal
+    if len(source_cv) >= 2 and source_cv[0] == source_cv[-1] and source_cv[0] in ('"', "'"):
+        source_cv = source_cv[1:-1].strip()
+
+    if source_cv and not Path(source_cv).expanduser().is_file():
+        print(f"  WARNING: '{source_cv}' not found; you can drop your CV in chat during onboarding instead.")
+        return ""
+    if source_cv:
+        print(f"  Found CV: {Path(source_cv).expanduser().resolve()}")
+    return source_cv
 
 
 def banner(title):
@@ -133,14 +263,7 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         default="UK",
     ).upper()
 
-    source_cv = prompt_text(
-        "Path to existing CV (.docx, .pdf, or .tex) for Stage-2 onboarding (leave blank to upload in chat later)",
-        default="",
-        required=False,
-    )
-    if source_cv and not Path(source_cv).expanduser().is_file():
-        print(f"  WARNING: '{source_cv}' not found; you can drop your CV in chat during onboarding instead.")
-        source_cv = ""
+    source_cv = prompt_source_cv(env["os"])
 
     # 3. Document Engine & Optional Career Modules
     banner("Step 3/6 — Document Engine & Optional Career Modules")
@@ -428,7 +551,16 @@ def run_smoke_checks(workspace, cfg, env, dry_run=False):
     agents_chars = len((ws / "AGENTS.md").read_text(encoding="utf-8"))
     print(f"  OK: AGENTS.md size = {agents_chars} chars (limit 20,000).")
 
-    # 3. Smoke-test CV PDF build in a temporary folder if compiler is available
+    # 3. Verify optional source CV copy if configured
+    source_cv_rel = cfg.get("onboarding", {}).get("source_cv_path")
+    if source_cv_rel:
+        if (ws / source_cv_rel).is_file():
+            print(f"  OK: Source CV verified at {source_cv_rel}.")
+        else:
+            print(f"  ERROR: Expected source CV missing at {source_cv_rel}.")
+            ok = False
+
+    # 4. Smoke-test CV PDF build in a temporary folder if compiler is available
     engine = cfg["documents"]["engine"]
     can_build = (engine == "html" and bool(env["chromium"])) or (
         engine == "latex" and bool(env["latexmk"] and env["xelatex"])
@@ -488,6 +620,8 @@ def main():
         workspace, cfg, spec["primary_email"], source_cv=spec["source_cv"], dry_run=args.dry_run
     )
     print(f"  Workspace: {workspace} (AGENTS.md = {scaffold_info['agents_chars']} chars)")
+    if scaffold_info.get("copied_cv"):
+        print(f"  Source CV: {workspace / scaffold_info['copied_cv']} (copied for Stage-2 onboarding)")
 
     # Store default portal login password if provided
     if spec["portal_password"] and not args.dry_run:
