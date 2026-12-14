@@ -117,7 +117,7 @@ class TestInstallerSandbox(unittest.TestCase):
             self.assertEqual(jh["identity"]["name"], "Pakkun_robo_apply")
             self.assertTrue(jh["identity"]["avatar"].startswith("data:image/webp;base64,"))
             self.assertIn("sessions_list", jh["tools"]["deny"])
-            self.assertEqual(jh["tools"]["agentToAgent"]["send"], [])
+            self.assertNotIn("agentToAgent", jh["tools"])
             self.assertEqual(patched["channels"]["telegram"]["accounts"]["pakkun_robo_apply_bot"]["allowFrom"], ["999888777"])
             self.assertTrue(any(b["agentId"] == "pakkun_robo_apply" for b in patched["bindings"]))
 
