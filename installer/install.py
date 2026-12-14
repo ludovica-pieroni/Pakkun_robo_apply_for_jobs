@@ -319,6 +319,11 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     secrets_backend = env["keyring_backend"]
     if secrets_backend == "file":
         print("  NOTE: No desktop keyring daemon detected; portal passwords will use chmod-600 .credentials/portal_secrets.json.")
+    print(
+        "\n  Note: This is a dedicated password for job-application portals (e.g. Workday, iCIMS) when creating\n"
+        "  or logging into candidate accounts—NOT your personal email, OS, or GitHub password.\n"
+        "  Choose a strong password (12+ chars, upper/lower/number/symbol) or press Enter to set it later."
+    )
     portal_password = getpass.getpass("Default portal login password (stored in OS keyring, leave blank to set later): ").strip()
 
     cfg = {
