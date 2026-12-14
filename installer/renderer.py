@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -237,7 +239,7 @@ def init_form_answers(workspace, cfg, primary_email):
     os.chmod(lock_path, 0o444)
 
 
-def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, dry_run=False):
+def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, source_bib=None, source_papers_dir=None, dry_run=False):
     """Create the full standalone workspace directory from template/ + config."""
     workspace = Path(workspace).resolve()
     ctx = build_template_context(cfg)
@@ -250,7 +252,13 @@ def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, dry_run=Fa
 
     if dry_run:
         print(f"  [dry-run] would scaffold workspace at {workspace} (AGENTS.md = {len(agents_preview)} chars)")
-        return {"agents_chars": len(agents_preview)}
+        return {
+            "agents_chars": len(agents_preview),
+            "copied_cv": None,
+            "copied_bib": None,
+            "copied_papers": 0,
+            "bib_indexed": False,
+        }
 
     for rel in ("applications", "documents/source_material", "memory", "profile/star", "procedures"):
         (workspace / rel).mkdir(parents=True, exist_ok=True)
@@ -295,15 +303,40 @@ def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, dry_run=Fa
     )
 
     # Optional module: Academic
+    copied_bib = None
+    copied_papers = 0
+    bib_indexed = False
     if cfg["features"].get("academic"):
         mod = TEMPLATE_DIR / "modules" / "academic"
         (workspace / "papers").mkdir(exist_ok=True)
         shutil.copy2(mod / "papers" / "build_index.py", workspace / "papers" / "build_index.py")
         shutil.copytree(mod / "CV", workspace / "CV_latex", dirs_exist_ok=True)
-        (workspace / "papers" / "INDEX.md").write_text(
-            "# Publications Index\n\n_Add BibTeX entries to `CV_latex/own-bib.bib` and run `python3 papers/build_index.py`._\n",
-            encoding="utf-8",
-        )
+        if source_bib:
+            bib_src = Path(source_bib).expanduser().resolve()
+            if bib_src.is_file():
+                shutil.copy2(bib_src, workspace / "CV_latex" / "own-bib.bib")
+                copied_bib = "CV_latex/own-bib.bib"
+        if source_papers_dir:
+            papers_src = Path(source_papers_dir).expanduser().resolve()
+            if papers_src.is_dir():
+                for pdf_file in sorted(papers_src.glob("*.pdf")):
+                    if pdf_file.is_file():
+                        shutil.copy2(pdf_file, workspace / "papers" / pdf_file.name)
+                        copied_papers += 1
+        if copied_bib or copied_papers:
+            idx_res = subprocess.run(
+                [sys.executable, str(workspace / "papers" / "build_index.py")],
+                cwd=workspace,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            bib_indexed = idx_res.returncode == 0
+        if not bib_indexed:
+            (workspace / "papers" / "INDEX.md").write_text(
+                "# Publications Index\n\n_Add BibTeX entries to `CV_latex/own-bib.bib` and run `python3 papers/build_index.py`._\n",
+                encoding="utf-8",
+            )
 
     # Optional module: UK Civil Service
     if cfg["features"].get("civil_service"):
@@ -358,4 +391,10 @@ def scaffold_workspace(workspace, cfg, primary_email, source_cv=None, dry_run=Fa
             cfg["onboarding"]["source_cv_path"] = copied_cv
             (workspace / "config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    return {"agents_chars": len(agents_preview), "copied_cv": copied_cv}
+    return {
+        "agents_chars": len(agents_preview),
+        "copied_cv": copied_cv,
+        "copied_bib": copied_bib,
+        "copied_papers": copied_papers,
+        "bib_indexed": bib_indexed,
+    }

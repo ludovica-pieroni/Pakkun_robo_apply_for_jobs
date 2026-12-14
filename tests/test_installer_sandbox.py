@@ -250,6 +250,105 @@ class TestInstallerSandbox(unittest.TestCase):
             self.assertIn("Source CV:", res.stdout)
             self.assertIn("OK: Source CV verified at documents/source_material/sample_cv.pdf.", res.stdout)
 
+    def test_prompt_source_bib_and_academic_index_build(self):
+        sys.path.insert(0, str(REPO_ROOT / "installer"))
+        import install as installer_mod
+
+        with tempfile.TemporaryDirectory(prefix="jh_bib_") as tmp:
+            bib_file = Path(tmp) / "pubs.bib"
+            bib_file.write_text(
+                "@article{example2025,\n"
+                "  title = {Synthetic Benchmark Study},\n"
+                "  author = {Alex Rivera},\n"
+                "  journal = {Journal of Examples},\n"
+                "  year = {2025},\n"
+                "  doi = {10.1000/example2025}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=f'"{bib_file}"'):
+                self.assertEqual(installer_mod.prompt_source_bib("linux"), str(bib_file))
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "missing.bib")):
+                self.assertEqual(installer_mod.prompt_source_bib("macos"), "")
+
+            papers_dir = Path(tmp) / "my_papers"
+            papers_dir.mkdir()
+            # Minimal valid PDF so pdftotext succeeds if installed
+            (papers_dir / "10.1000_example2025.pdf").write_bytes(
+                b"%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+                b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+                b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>endobj\n"
+                b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n"
+                b"0000000058 00000 n \n0000000115 00000 n \n"
+                b"trailer<< /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n"
+            )
+
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=True), \
+                 mock.patch.object(installer_mod, "prompt_yes_no", return_value=True), \
+                 mock.patch.object(installer_mod, "pick_path_dialog", return_value=str(papers_dir)):
+                self.assertEqual(installer_mod.prompt_source_papers_dir("linux"), str(papers_dir.resolve()))
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=f'"{papers_dir}"') as mocked_prompt:
+                self.assertEqual(installer_mod.prompt_source_papers_dir("wsl2"), str(papers_dir.resolve()))
+                self.assertIn("/mnt/c/Users/<username>/Documents/papers", mocked_prompt.call_args[0][0])
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "no_such_dir")):
+                self.assertEqual(installer_mod.prompt_source_papers_dir("linux"), "")
+
+            oc_home = Path(tmp) / "openclaw_home"
+            oc_home.mkdir()
+            spec = make_spec(engine="latex", channel="webchat", academic=True)
+            spec["source_bib"] = str(bib_file)
+            spec["source_papers_dir"] = str(papers_dir)
+            spec_path = Path(tmp) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+            res = subprocess.run(
+                [
+                    sys.executable, str(INSTALLER),
+                    "--openclaw-home", str(oc_home),
+                    "--non-interactive", "--skip-bootstrap",
+                    "--config", str(spec_path),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
+
+            ws = oc_home / "workspace-pakkun_robo_apply"
+            own_bib = (ws / "CV_latex" / "own-bib.bib").read_text(encoding="utf-8")
+            self.assertIn("example2025", own_bib)
+            self.assertTrue((ws / "papers" / "10.1000_example2025.pdf").is_file())
+            index_md = (ws / "papers" / "INDEX.md").read_text(encoding="utf-8")
+            self.assertIn("example2025", index_md)
+            self.assertIn("Synthetic Benchmark Study", index_md)
+            self.assertIn("Publications:", res.stdout)
+            self.assertIn("and indexed into papers/INDEX.md", res.stdout)
+            self.assertIn("Paper PDFs:   1 PDF(s) copied", res.stdout)
+            self.assertIn("OK: Academic BibTeX & papers/INDEX.md present.", res.stdout)
+
+    def test_dry_run_academic_succeeds_without_writing_disk(self):
+        with tempfile.TemporaryDirectory(prefix="jh_dry_run_") as tmp:
+            oc_home = Path(tmp) / "openclaw_home"
+            oc_home.mkdir()
+            spec = make_spec(engine="html", channel="webchat", academic=True)
+            spec_path = Path(tmp) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+            res = subprocess.run(
+                [
+                    sys.executable, str(INSTALLER),
+                    "--openclaw-home", str(oc_home),
+                    "--non-interactive", "--skip-bootstrap", "--dry-run",
+                    "--config", str(spec_path),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
+            self.assertFalse((oc_home / "workspace-pakkun_robo_apply").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

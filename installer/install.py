@@ -34,18 +34,23 @@ from renderer import scaffold_workspace
 from telegram_setup import verify_bot_token, wait_for_chat_id
 
 
+def os_path_example(os_name, sample):
+    """Return an OS-appropriate example path for a file or folder name."""
+    examples = {
+        "macos": f"~/Documents/{sample} or /Users/<username>/Documents/{sample}",
+        "wsl2": f"/mnt/c/Users/<username>/Documents/{sample} or ~/{sample}",
+        "linux": f"~/Documents/{sample} or /home/<username>/Documents/{sample}",
+    }
+    return examples.get(os_name, f"~/Documents/{sample}")
+
+
 def cv_path_example(os_name):
     """Return an OS-appropriate example path for the CV prompt."""
-    examples = {
-        "macos": "~/Documents/CV.pdf or /Users/<username>/Documents/CV.pdf",
-        "wsl2": "/mnt/c/Users/<username>/Documents/CV.pdf or ~/CV.pdf",
-        "linux": "~/Documents/CV.pdf or /home/<username>/Documents/CV.pdf",
-    }
-    return examples.get(os_name, "~/Documents/CV.pdf")
+    return os_path_example(os_name, "CV.pdf")
 
 
 def has_gui_file_picker(os_name):
-    """Return True if a native or desktop file-picker dialog is likely available."""
+    """Return True if a native or desktop file/folder picker dialog is likely available."""
     if os_name == "macos":
         return bool(shutil.which("osascript"))
     if os_name == "wsl2":
@@ -61,26 +66,38 @@ def has_gui_file_picker(os_name):
     return False
 
 
-def pick_cv_file_dialog(os_name):
-    """Open an OS-native file picker for a CV file; return the path or None."""
+def pick_path_dialog(os_name, title, select_dir=False, file_exts=None):
+    """Open an OS-native file or folder picker; return the chosen path or None."""
+    exts = file_exts or []
     try:
         if os_name == "macos" and shutil.which("osascript"):
-            script = (
-                'POSIX path of (choose file with prompt '
-                '"Select your existing CV (.docx, .pdf, or .tex)" '
-                'of type {"docx", "pdf", "tex"})'
-            )
+            if select_dir:
+                script = f'POSIX path of (choose folder with prompt "{title}")'
+            else:
+                type_list = ", ".join(f'"{e}"' for e in exts)
+                of_type = f" of type {{{type_list}}}" if type_list else ""
+                script = f'POSIX path of (choose file with prompt "{title}"{of_type})'
             res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=120)
             return res.stdout.strip() or None if res.returncode == 0 else None
 
         if os_name == "wsl2" and shutil.which("powershell.exe"):
-            ps_script = (
-                "Add-Type -AssemblyName System.Windows.Forms; "
-                "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
-                "$dlg.Title = 'Select your existing CV'; "
-                "$dlg.Filter = 'CV files (*.docx;*.pdf;*.tex)|*.docx;*.pdf;*.tex|All files (*.*)|*.*'; "
-                "if ($dlg.ShowDialog() -eq 'OK') { Write-Output $dlg.FileName }"
-            )
+            if select_dir:
+                ps_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                    f"$dlg.Description = '{title}'; "
+                    "if ($dlg.ShowDialog() -eq 'OK') { Write-Output $dlg.SelectedPath }"
+                )
+            else:
+                patterns = ";".join(f"*.{e}" for e in exts) if exts else "*.*"
+                flt = f"Matching files ({patterns})|{patterns}|All files (*.*)|*.*"
+                ps_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$dlg = New-Object System.Windows.Forms.OpenFileDialog; "
+                    f"$dlg.Title = '{title}'; "
+                    f"$dlg.Filter = '{flt}'; "
+                    "if ($dlg.ShowDialog() -eq 'OK') { Write-Output $dlg.FileName }"
+                )
             res = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-Command", ps_script],
                 capture_output=True, text=True, timeout=120,
@@ -96,20 +113,21 @@ def pick_cv_file_dialog(os_name):
 
         if os_name == "linux" and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             if shutil.which("zenity"):
-                res = subprocess.run(
-                    [
-                        "zenity", "--file-selection",
-                        "--title=Select your existing CV",
-                        "--file-filter=CV files (*.docx *.pdf *.tex) | *.docx *.pdf *.tex",
-                    ],
-                    capture_output=True, text=True, timeout=120,
-                )
+                cmd = ["zenity", "--file-selection", f"--title={title}"]
+                if select_dir:
+                    cmd.append("--directory")
+                elif exts:
+                    patterns = " ".join(f"*.{e}" for e in exts)
+                    cmd.append(f"--file-filter=Matching files ({patterns}) | {patterns}")
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
                 return res.stdout.strip() or None if res.returncode == 0 else None
             if shutil.which("kdialog"):
-                res = subprocess.run(
-                    ["kdialog", "--getopenfilename", str(Path.home()), "*.docx *.pdf *.tex|CV files"],
-                    capture_output=True, text=True, timeout=120,
-                )
+                if select_dir:
+                    cmd = ["kdialog", "--getexistingdirectory", str(Path.home())]
+                else:
+                    patterns = " ".join(f"*.{e}" for e in exts) if exts else "*"
+                    cmd = ["kdialog", "--getopenfilename", str(Path.home()), f"{patterns}|Matching files"]
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
                 return res.stdout.strip() or None if res.returncode == 0 else None
             if importlib.util.find_spec("tkinter") is not None:
                 import tkinter as tk
@@ -118,16 +136,36 @@ def pick_cv_file_dialog(os_name):
                 root = tk.Tk()
                 root.withdraw()
                 try:
-                    selected = filedialog.askopenfilename(
-                        title="Select your existing CV",
-                        filetypes=[("CV files", "*.docx *.pdf *.tex"), ("All files", "*.*")],
-                    )
+                    if select_dir:
+                        selected = filedialog.askdirectory(title=title)
+                    else:
+                        patterns = " ".join(f"*.{e}" for e in exts) if exts else "*.*"
+                        selected = filedialog.askopenfilename(
+                            title=title,
+                            filetypes=[("Matching files", patterns), ("All files", "*.*")],
+                        )
                 finally:
                     root.destroy()
                 return selected or None
     except Exception:
         return None
     return None
+
+
+def pick_cv_file_dialog(os_name):
+    """Open an OS-native file picker for a CV file; return the path or None."""
+    return pick_path_dialog(
+        os_name,
+        "Select your existing CV (.docx, .pdf, or .tex)",
+        select_dir=False,
+        file_exts=["docx", "pdf", "tex"],
+    )
+
+
+def _strip_quotes(raw_path):
+    if len(raw_path) >= 2 and raw_path[0] == raw_path[-1] and raw_path[0] in ('"', "'"):
+        return raw_path[1:-1].strip()
+    return raw_path
 
 
 def prompt_source_cv(os_name):
@@ -150,16 +188,74 @@ def prompt_source_cv(os_name):
             required=False,
         )
 
-    # Strip matching surrounding quotes in case the user dragged & dropped a file into the terminal
-    if len(source_cv) >= 2 and source_cv[0] == source_cv[-1] and source_cv[0] in ('"', "'"):
-        source_cv = source_cv[1:-1].strip()
-
+    source_cv = _strip_quotes(source_cv)
     if source_cv and not Path(source_cv).expanduser().is_file():
         print(f"  WARNING: '{source_cv}' not found; you can drop your CV in chat during onboarding instead.")
         return ""
     if source_cv:
         print(f"  Found CV: {Path(source_cv).expanduser().resolve()}")
     return source_cv
+
+
+def prompt_source_bib(os_name="linux"):
+    """Prompt for an existing BibTeX publications file when Academic track is enabled."""
+    source_bib = ""
+    if has_gui_file_picker(os_name):
+        if prompt_yes_no("Open a file-picker window to select your BibTeX publications file (.bib)?", default=True):
+            picked = pick_path_dialog(os_name, "Select your BibTeX publications file (.bib)", select_dir=False, file_exts=["bib"])
+            if picked:
+                print(f"  Selected BibTeX file: {picked}")
+                source_bib = picked
+            else:
+                print("  No file selected; you can type the path below or leave blank to populate CV_latex/own-bib.bib later.")
+
+    if not source_bib:
+        example = os_path_example(os_name, "publications.bib")
+        source_bib = prompt_text(
+            f"Path to existing BibTeX publications file (.bib) (e.g. {example}; leave blank to add entries to CV_latex/own-bib.bib later)",
+            default="",
+            required=False,
+        )
+
+    source_bib = _strip_quotes(source_bib)
+    if source_bib and not Path(source_bib).expanduser().is_file():
+        print(f"  WARNING: '{source_bib}' not found; you can populate CV_latex/own-bib.bib later.")
+        return ""
+    if source_bib:
+        print(f"  Found BibTeX file: {Path(source_bib).expanduser().resolve()}")
+    return source_bib
+
+
+def prompt_source_papers_dir(os_name="linux"):
+    """Prompt for an optional folder containing paper PDFs when Academic track is enabled."""
+    papers_dir = ""
+    if has_gui_file_picker(os_name):
+        if prompt_yes_no("Open a folder-picker window to select your folder of paper PDFs?", default=True):
+            picked = pick_path_dialog(os_name, "Select folder containing your paper PDFs", select_dir=True)
+            if picked:
+                print(f"  Selected papers folder: {picked}")
+                papers_dir = picked
+            else:
+                print("  No folder selected; you can type the path below or leave blank to add to papers/ later.")
+
+    if not papers_dir:
+        example = os_path_example(os_name, "papers")
+        papers_dir = prompt_text(
+            f"Path to folder containing paper PDFs (e.g. {example}; PDFs named by DOI with '/' -> '_' or BibTeX key; leave blank to add to papers/ later)",
+            default="",
+            required=False,
+        )
+
+    papers_dir = _strip_quotes(papers_dir)
+    if not papers_dir:
+        return ""
+    resolved = Path(papers_dir).expanduser().resolve()
+    if not resolved.is_dir():
+        print(f"  WARNING: '{papers_dir}' is not a directory; you can copy paper PDFs into papers/ later.")
+        return ""
+    pdf_count = sum(1 for p in resolved.glob("*.pdf") if p.is_file())
+    print(f"  Found papers folder: {resolved} ({pdf_count} PDF(s))")
+    return str(resolved)
 
 
 def banner(title):
@@ -268,6 +364,8 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
     # 3. Document Engine & Optional Career Modules
     banner("Step 3/6 — Document Engine & Optional Career Modules")
     academic = prompt_yes_no("Enable Academic track (BibTeX publications, unlimited CV, research & teaching statements)?", default=False)
+    source_bib = prompt_source_bib(env["os"]) if academic else ""
+    source_papers_dir = prompt_source_papers_dir(env["os"]) if academic else ""
     civil_service = prompt_yes_no("Enable UK Civil Service name-blind track (.gov.uk & Success Profiles)?", default=False)
     github_projects = prompt_yes_no("Enable GitHub Software Projects index?", default=False)
     github_username = ""
@@ -507,6 +605,8 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         "cfg": cfg,
         "primary_email": primary_email,
         "source_cv": source_cv or None,
+        "source_bib": source_bib or None,
+        "source_papers_dir": source_papers_dir or None,
         "telegram_bot_token": telegram_bot_token,
         "portal_password": portal_password or None,
         "llm_cfg": llm_cfg,
@@ -526,6 +626,8 @@ def load_noninteractive_spec(config_path, openclaw_home):
         "cfg": cfg,
         "primary_email": raw["primary_email"],
         "source_cv": raw.get("source_cv"),
+        "source_bib": raw.get("source_bib"),
+        "source_papers_dir": raw.get("source_papers_dir"),
         "telegram_bot_token": raw.get("telegram_bot_token"),
         "portal_password": raw.get("portal_password"),
         "llm_cfg": raw.get("llm_cfg") or {},
@@ -560,7 +662,15 @@ def run_smoke_checks(workspace, cfg, env, dry_run=False):
             print(f"  ERROR: Expected source CV missing at {source_cv_rel}.")
             ok = False
 
-    # 4. Smoke-test CV PDF build in a temporary folder if compiler is available
+    # 4. Verify Academic track BibTeX & papers index if enabled
+    if cfg.get("features", {}).get("academic"):
+        if (ws / "CV_latex" / "own-bib.bib").is_file() and (ws / "papers" / "INDEX.md").is_file():
+            print("  OK: Academic BibTeX & papers/INDEX.md present.")
+        else:
+            print("  ERROR: Academic BibTeX or papers/INDEX.md missing.")
+            ok = False
+
+    # 5. Smoke-test CV PDF build in a temporary folder if compiler is available
     engine = cfg["documents"]["engine"]
     can_build = (engine == "html" and bool(env["chromium"])) or (
         engine == "latex" and bool(env["latexmk"] and env["xelatex"])
@@ -617,11 +727,22 @@ def main():
 
     banner("Installing Pakkun_robo_apply Workspace")
     scaffold_info = scaffold_workspace(
-        workspace, cfg, spec["primary_email"], source_cv=spec["source_cv"], dry_run=args.dry_run
+        workspace,
+        cfg,
+        spec["primary_email"],
+        source_cv=spec["source_cv"],
+        source_bib=spec["source_bib"],
+        source_papers_dir=spec["source_papers_dir"],
+        dry_run=args.dry_run,
     )
     print(f"  Workspace: {workspace} (AGENTS.md = {scaffold_info['agents_chars']} chars)")
     if scaffold_info.get("copied_cv"):
         print(f"  Source CV: {workspace / scaffold_info['copied_cv']} (copied for Stage-2 onboarding)")
+    if scaffold_info.get("copied_bib"):
+        idx_note = "and indexed into papers/INDEX.md" if scaffold_info.get("bib_indexed") else "(run `python3 papers/build_index.py` to index)"
+        print(f"  Publications: {workspace / scaffold_info['copied_bib']} (copied {idx_note})")
+    if scaffold_info.get("copied_papers"):
+        print(f"  Paper PDFs:   {scaffold_info['copied_papers']} PDF(s) copied to {workspace / 'papers'}")
 
     # Store default portal login password if provided
     if spec["portal_password"] and not args.dry_run:
