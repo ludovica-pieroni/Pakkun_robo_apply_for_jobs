@@ -128,7 +128,10 @@ def run_interactive_wizard(env, openclaw_home, dry_run=False, skip_bootstrap=Fal
         if re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", primary_email):
             break
         print("  Please enter a valid email address.")
-    home_country = prompt_text("Primary/home country code (e.g. UK, US, CA, DE, AU)", default="UK").upper()
+    home_country = prompt_text(
+        "Primary/home country code (enter one 2-letter code, e.g. UK, US, CA, DE, or AU)",
+        default="UK",
+    ).upper()
 
     source_cv = prompt_text(
         "Path to existing CV (.docx, .pdf, or .tex) for Stage-2 onboarding (leave blank to upload in chat later)",
