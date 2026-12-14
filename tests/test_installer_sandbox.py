@@ -1,11 +1,13 @@
 """End-to-end sandbox tests for installer/install.py (never touches real ~/.openclaw)."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INSTALLER = REPO_ROOT / "installer" / "install.py"
@@ -117,7 +119,7 @@ class TestInstallerSandbox(unittest.TestCase):
             self.assertEqual(jh["identity"]["name"], "Pakkun_robo_apply")
             self.assertTrue(jh["identity"]["avatar"].startswith("data:image/webp;base64,"))
             self.assertIn("sessions_list", jh["tools"]["deny"])
-            self.assertEqual(jh["tools"]["agentToAgent"]["send"], [])
+            self.assertNotIn("agentToAgent", jh["tools"])
             self.assertEqual(patched["gateway"]["mode"], "local")
             self.assertIn("telegram:999888777", patched["commands"]["ownerAllowFrom"])
             tg_acct = patched["channels"]["telegram"]["accounts"]["pakkun_robo_apply_bot"]
@@ -180,6 +182,73 @@ class TestInstallerSandbox(unittest.TestCase):
             self.assertIn("papers/INDEX.md", jh["memory"]["search"]["extraPaths"])
             self.assertIn("projects/INDEX.md", jh["memory"]["search"]["extraPaths"])
             self.assertIn("github", jh["skills"])
+
+    def test_cv_path_examples_and_headless_picker_detection(self):
+        sys.path.insert(0, str(REPO_ROOT / "installer"))
+        import install as installer_mod
+
+        self.assertIn("/Users/<username>/", installer_mod.cv_path_example("macos"))
+        self.assertIn("/mnt/c/Users/<username>/", installer_mod.cv_path_example("wsl2"))
+        self.assertIn("/home/<username>/", installer_mod.cv_path_example("linux"))
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(installer_mod.has_gui_file_picker("linux"))
+
+    def test_prompt_source_cv_picker_and_text_fallback(self):
+        sys.path.insert(0, str(REPO_ROOT / "installer"))
+        import install as installer_mod
+
+        with tempfile.TemporaryDirectory(prefix="jh_cv_pick_") as tmp:
+            cv_file = Path(tmp) / "sample_cv.pdf"
+            cv_file.write_bytes(b"%PDF-1.4\n")
+
+            # GUI picker selected path
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=True), \
+                 mock.patch.object(installer_mod, "prompt_yes_no", return_value=True), \
+                 mock.patch.object(installer_mod, "pick_cv_file_dialog", return_value=str(cv_file)):
+                self.assertEqual(installer_mod.prompt_source_cv("linux"), str(cv_file))
+
+            # Headless fallback with dragged/quoted path
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=f'"{cv_file}"') as mocked_prompt:
+                self.assertEqual(installer_mod.prompt_source_cv("wsl2"), str(cv_file))
+                self.assertIn("/mnt/c/Users/<username>/", mocked_prompt.call_args[0][0])
+
+            # Non-existent path returns empty string
+            with mock.patch.object(installer_mod, "has_gui_file_picker", return_value=False), \
+                 mock.patch.object(installer_mod, "prompt_text", return_value=str(Path(tmp) / "missing.pdf")):
+                self.assertEqual(installer_mod.prompt_source_cv("macos"), "")
+
+    def test_source_cv_copy_confirmation_and_smoke_check(self):
+        with tempfile.TemporaryDirectory(prefix="jh_cv_copy_") as tmp:
+            oc_home = Path(tmp) / "openclaw_home"
+            oc_home.mkdir()
+            src_cv = Path(tmp) / "sample_cv.pdf"
+            src_cv.write_bytes(b"%PDF-1.4\n% synthetic test file\n")
+
+            spec = make_spec(engine="html", channel="webchat")
+            spec["source_cv"] = str(src_cv)
+            spec_path = Path(tmp) / "spec.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+            res = subprocess.run(
+                [
+                    sys.executable, str(INSTALLER),
+                    "--openclaw-home", str(oc_home),
+                    "--non-interactive", "--skip-bootstrap",
+                    "--config", str(spec_path),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + "\n" + res.stderr)
+
+            ws = oc_home / "workspace-pakkun_robo_apply"
+            copied = ws / "documents" / "source_material" / "sample_cv.pdf"
+            self.assertTrue(copied.is_file())
+            cfg = json.loads((ws / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["onboarding"]["source_cv_path"], "documents/source_material/sample_cv.pdf")
+            self.assertIn("Source CV:", res.stdout)
+            self.assertIn("OK: Source CV verified at documents/source_material/sample_cv.pdf.", res.stdout)
 
 
 if __name__ == "__main__":

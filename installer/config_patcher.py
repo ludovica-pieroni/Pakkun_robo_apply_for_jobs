@@ -73,7 +73,6 @@ def build_agent_entry(cfg, openclaw_home, llm_cfg=None, embeddings_cfg=None):
         "tools": {
             "alsoAllow": ["browser"],
             "deny": list(ISOLATED_DENY_TOOLS),
-            "agentToAgent": {"send": []},
         },
         "memory": {
             "search": {
