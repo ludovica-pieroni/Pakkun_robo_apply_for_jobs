@@ -380,6 +380,17 @@ class TestInstallerSandbox(unittest.TestCase):
             self.assertEqual(missing[0][0], "paywalled2025")
             self.assertEqual(missing[0][3], "10.1000_paywalled2025.pdf")
 
+            # Non-http(s) URLs are rejected and DOI URLs / trailing-slash arXiv URLs normalize cleanly
+            self.assertFalse(bi._download_pdf("file:///etc/passwd", papers_dir / "bad.pdf"))
+            self.assertEqual(
+                bi.target_pdf_path({"ID": "x", "doi": "https://doi.org/10.1000/abc"}).name,
+                "10.1000_abc.pdf",
+            )
+            self.assertEqual(
+                bi._candidate_pdf_urls({"ID": "ax", "url": "https://arxiv.org/abs/2401.12345/"}),
+                ["https://arxiv.org/pdf/2401.12345.pdf"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

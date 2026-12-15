@@ -71,15 +71,22 @@ def parse_bib(text):
     return entries
 
 
+def _clean_doi(raw):
+    doi = (raw or "").strip()
+    return re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE).strip()
+
+
 def target_pdf_path(entry):
-    if entry.get("doi"):
-        return PAPERS_DIR / (entry["doi"].strip().replace("/", "_") + ".pdf")
+    doi = _clean_doi(entry.get("doi"))
+    if doi:
+        return PAPERS_DIR / (doi.replace("/", "_") + ".pdf")
     return PAPERS_DIR / f"{entry['ID']}.pdf"
 
 
 def find_pdf(entry):
-    if entry.get("doi"):
-        candidate = PAPERS_DIR / (entry["doi"].strip().replace("/", "_") + ".pdf")
+    doi = _clean_doi(entry.get("doi"))
+    if doi:
+        candidate = PAPERS_DIR / (doi.replace("/", "_") + ".pdf")
         if candidate.exists():
             return candidate
     by_key = PAPERS_DIR / f"{entry['ID']}.pdf"
@@ -87,12 +94,14 @@ def find_pdf(entry):
 
 
 def _download_pdf(url, dest_path, timeout=20):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
     req = urllib.request.Request(url, headers={"User-Agent": "PakkunJobHunter/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            ctype = (resp.headers.get("Content-Type") or "").lower()
             data = resp.read()
-            if not data.startswith(b"%PDF-") and "pdf" not in ctype:
+            if b"%PDF-" not in data[:1024]:
                 return False
             dest_path.write_bytes(data)
             return True
@@ -112,11 +121,12 @@ def _candidate_pdf_urls(entry, unpaywall_email=""):
     direct_url = (entry.get("url") or "").strip()
     if direct_url:
         if "arxiv.org/abs/" in direct_url:
-            urls.append(direct_url.replace("/abs/", "/pdf/") + ".pdf")
+            clean_abs = direct_url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+            urls.append(clean_abs.replace("/abs/", "/pdf/") + ".pdf")
         elif direct_url.lower().endswith(".pdf"):
             urls.append(direct_url)
 
-    doi = (entry.get("doi") or "").strip()
+    doi = _clean_doi(entry.get("doi"))
     if doi:
         encoded_doi = urllib.parse.quote(doi, safe="")
         try:
