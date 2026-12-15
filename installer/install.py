@@ -274,21 +274,26 @@ def configured_providers(llm_cfg, embeddings_cfg):
             candidates.append(provider_from_model(llm_cfg["primary"]))
         for fb in llm_cfg.get("fallbacks") or []:
             candidates.append(provider_from_model(fb))
-    if embeddings_cfg and embeddings_cfg.get("provider"):
-        candidates.append(str(embeddings_cfg["provider"]).strip().lower())
+    if embeddings_cfg and embeddings_cfg.get("provider") and not embeddings_cfg.get("api_key"):
+        emb_prov = str(embeddings_cfg["provider"]).strip().lower()
+        if emb_prov == "gemini":
+            emb_prov = "google"
+        candidates.append(emb_prov)
     for prov in candidates:
         if prov and prov not in seen:
             seen.append(prov)
     return seen
 
 
-def ensure_model_auth(openclaw_bin, agent_id, llm_cfg, embeddings_cfg, os_name, dry_run=False):
+def ensure_model_auth(openclaw_bin, agent_id, llm_cfg, embeddings_cfg, os_name, openclaw_home=None, dry_run=False):
     """Offer interactive OpenClaw provider authentication (OAuth or API key) across OSes."""
     if dry_run or not openclaw_bin:
         return
     providers = configured_providers(llm_cfg, embeddings_cfg)
     if not providers:
         return
+
+    sub_env = dict(os.environ, OPENCLAW_HOME=str(openclaw_home)) if openclaw_home else None
 
     banner("Model & Embeddings Authentication")
     print(
@@ -307,9 +312,12 @@ def ensure_model_auth(openclaw_bin, agent_id, llm_cfg, embeddings_cfg, os_name, 
                 default_index=0,
             )
             if choice == "oauth_openai":
-                subprocess.run([openclaw_bin, "models", "auth", "login", "--provider", "openai", "--agent", agent_id], check=False)
+                subprocess.run(
+                    [openclaw_bin, "models", "auth", "login", "--provider", "openai", "--agent", agent_id],
+                    check=False, env=sub_env,
+                )
             elif choice == "api_key":
-                subprocess.run([openclaw_bin, "configure", "--section", "model"], check=False)
+                subprocess.run([openclaw_bin, "configure", "--section", "model"], check=False, env=sub_env)
         else:
             choice = prompt_choice(
                 f"Authenticate '{prov}' in OpenClaw now?",
@@ -321,13 +329,16 @@ def ensure_model_auth(openclaw_bin, agent_id, llm_cfg, embeddings_cfg, os_name, 
                 default_index=0,
             )
             if choice == "oauth":
-                subprocess.run([openclaw_bin, "models", "auth", "login", "--provider", prov, "--agent", agent_id], check=False)
+                subprocess.run(
+                    [openclaw_bin, "models", "auth", "login", "--provider", prov, "--agent", agent_id],
+                    check=False, env=sub_env,
+                )
             elif choice == "api_key":
-                subprocess.run([openclaw_bin, "configure", "--section", "model"], check=False)
+                subprocess.run([openclaw_bin, "configure", "--section", "model"], check=False, env=sub_env)
 
     status_res = subprocess.run(
         [openclaw_bin, "models", "status", "--agent", agent_id, "--check"],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, check=False, env=sub_env,
     )
     if status_res.returncode == 0:
         print("  OK: OpenClaw model authentication verified.")
@@ -852,6 +863,7 @@ def main():
             spec["llm_cfg"],
             spec["embeddings_cfg"],
             env["os"],
+            openclaw_home=openclaw_home,
             dry_run=args.dry_run,
         )
 
