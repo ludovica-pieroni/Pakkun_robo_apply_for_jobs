@@ -10,10 +10,15 @@ Run whenever a paper is added:
     python3 papers/build_index.py
 """
 
+import argparse
+import json
 import re
 import shutil
 import subprocess
 import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 PAPERS_DIR = Path(__file__).resolve().parent
@@ -66,13 +71,106 @@ def parse_bib(text):
     return entries
 
 
+def _clean_doi(raw):
+    doi = (raw or "").strip()
+    return re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE).strip()
+
+
+def target_pdf_path(entry):
+    doi = _clean_doi(entry.get("doi"))
+    if doi:
+        return PAPERS_DIR / (doi.replace("/", "_") + ".pdf")
+    return PAPERS_DIR / f"{entry['ID']}.pdf"
+
+
 def find_pdf(entry):
-    if entry.get("doi"):
-        candidate = PAPERS_DIR / (entry["doi"].strip().replace("/", "_") + ".pdf")
+    doi = _clean_doi(entry.get("doi"))
+    if doi:
+        candidate = PAPERS_DIR / (doi.replace("/", "_") + ".pdf")
         if candidate.exists():
             return candidate
     by_key = PAPERS_DIR / f"{entry['ID']}.pdf"
     return by_key if by_key.exists() else None
+
+
+def _download_pdf(url, dest_path, timeout=20):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    req = urllib.request.Request(url, headers={"User-Agent": "PakkunJobHunter/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+            if b"%PDF-" not in data[:1024]:
+                return False
+            dest_path.write_bytes(data)
+            return True
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+
+def _candidate_pdf_urls(entry, unpaywall_email=""):
+    urls = []
+    eprint = (entry.get("eprint") or "").strip()
+    if eprint and (
+        "arxiv" in (entry.get("archiveprefix") or "").lower()
+        or re.match(r"^\d{4}\.\d{4,5}(v\d+)?$", eprint)
+    ):
+        urls.append(f"https://arxiv.org/pdf/{eprint}.pdf")
+
+    direct_url = (entry.get("url") or "").strip()
+    if direct_url:
+        if "arxiv.org/abs/" in direct_url:
+            clean_abs = direct_url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+            urls.append(clean_abs.replace("/abs/", "/pdf/") + ".pdf")
+        elif direct_url.lower().endswith(".pdf"):
+            urls.append(direct_url)
+
+    doi = _clean_doi(entry.get("doi"))
+    if doi:
+        encoded_doi = urllib.parse.quote(doi, safe="")
+        try:
+            oa_url = f"https://api.openalex.org/works/https://doi.org/{encoded_doi}"
+            req = urllib.request.Request(oa_url, headers={"User-Agent": "PakkunJobHunter/1.0"})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            best = data.get("best_oa_location") or {}
+            if best.get("pdf_url"):
+                urls.append(best["pdf_url"])
+        except Exception:
+            pass
+        if unpaywall_email:
+            try:
+                up_url = f"https://api.unpaywall.org/v2/{encoded_doi}?email={urllib.parse.quote(unpaywall_email)}"
+                req = urllib.request.Request(up_url, headers={"User-Agent": "PakkunJobHunter/1.0"})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                best = data.get("best_oa_location") or {}
+                if best.get("url_for_pdf"):
+                    urls.append(best["url_for_pdf"])
+            except Exception:
+                pass
+    return urls
+
+
+def fetch_missing_pdfs(entries, unpaywall_email=""):
+    """Attempt to download open-access PDFs for entries lacking a local file."""
+    downloaded, missing = [], []
+    PAPERS_DIR.mkdir(exist_ok=True)
+    for e in entries:
+        if find_pdf(e):
+            continue
+        dest = target_pdf_path(e)
+        ok = False
+        for url in _candidate_pdf_urls(e, unpaywall_email=unpaywall_email):
+            if _download_pdf(url, dest):
+                ok = True
+                break
+        if ok:
+            downloaded.append(dest.name)
+        else:
+            missing.append((e["ID"], e.get("title", ""), e.get("doi", ""), dest.name))
+    return downloaded, missing
 
 
 def extract_pdf_text(pdf_path):
@@ -106,8 +204,23 @@ def extract_abstract(text):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Build a searchable index of the candidate's published papers.")
+    parser.add_argument("--fetch", action="store_true", help="attempt to download open-access PDFs for missing papers")
+    parser.add_argument("--email", default="", help="optional contact email for Unpaywall API when --fetch is used")
+    args = parser.parse_args()
+
     bib = bib_file()
     entries = parse_bib(bib.read_text(encoding="utf-8")) if bib.exists() else []
+    if args.fetch and entries:
+        downloaded, missing = fetch_missing_pdfs(entries, unpaywall_email=args.email)
+        if downloaded:
+            print(f"Downloaded {len(downloaded)} open-access PDF(s): {', '.join(downloaded)}")
+        if missing:
+            print(f"Missing/paywalled PDF(s) ({len(missing)}) — ask candidate to upload to papers/:")
+            for key, title, doi, expected in missing:
+                doi_note = f" (DOI: {doi})" if doi else ""
+                print(f"  - [{key}] {title}{doi_note} -> papers/{expected}")
+
     lines = [
         "# Publications Index",
         "",
